@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from langsmith import traceable
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, stop_after_attempt, wait_exponential, RetryError
 
 load_dotenv()  # the keys come from .env; never print them
 
@@ -49,4 +49,72 @@ def call_gemini(message_text: str, system_instruction: str) -> dict:
       usage_metadata (prompt_token_count, candidates_token_count, total_token_count);
     - duration: the seconds the call took, including any retries.
     """
-    raise NotImplementedError("Module 1: fill in call_gemini()")
+    start_time = time.perf_counter()
+    
+    # Inner function with retry decorator, so we can measure total duration including retries
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=4))
+    def _attempt_call():
+        """Make one attempt to call Gemini, with automatic retry on any exception."""
+        try:
+            # Create client and config
+            client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+            config = types.GenerateContentConfig(system_instruction=system_instruction)
+            
+            # Call Gemini
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=message_text,
+                config=config
+            )
+            
+            # Validate usage_metadata exists and has all required counts
+            if not hasattr(response, 'usage_metadata') or response.usage_metadata is None:
+                logger.warning("Response missing usage_metadata, retrying")
+                raise ValueError("Missing usage_metadata")
+            
+            usage = response.usage_metadata
+            if (not hasattr(usage, 'prompt_token_count') or usage.prompt_token_count is None or
+                not hasattr(usage, 'candidates_token_count') or usage.candidates_token_count is None or
+                not hasattr(usage, 'total_token_count') or usage.total_token_count is None):
+                logger.warning("Response usage_metadata has None counts, retrying")
+                raise ValueError("Incomplete usage_metadata")
+            
+            # Extract reply text
+            reply = response.text if hasattr(response, 'text') and response.text else ""
+            
+            # Build usage_metadata dict with the keys LangSmith expects
+            usage_metadata = {
+                "input_tokens": usage.prompt_token_count,
+                "output_tokens": usage.candidates_token_count,
+                "total_tokens": usage.total_token_count
+            }
+            
+            logger.info(f"Gemini call succeeded: {usage.total_token_count} tokens")
+            
+            return reply, usage_metadata
+            
+        except Exception as e:
+            # Log the failure (but not the key or message content)
+            logger.info(f"Gemini call attempt failed: {e.__class__.__name__}")
+            raise
+    
+    # Attempt the call with retries
+    try:
+        reply, usage_metadata = _attempt_call()
+        duration = time.perf_counter() - start_time
+        logger.info(f"Gemini call completed in {duration:.2f}s")
+        
+        return {
+            "reply": reply,
+            "usage_metadata": usage_metadata,
+            "duration": duration
+        }
+        
+    except RetryError as retry_error:
+        duration = time.perf_counter() - start_time
+        # Extract the last exception's class name for the error message
+        last_exception = retry_error.last_attempt.exception()
+        last_exception_class = last_exception.__class__.__name__ if last_exception else "Unknown"
+        error_msg = f"Gemini call failed after 3 attempts: {last_exception_class}"
+        logger.error(error_msg)
+        raise GeminiAPIError(error_msg)
