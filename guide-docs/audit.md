@@ -143,3 +143,10 @@ Follow the classroom G.U.I.D.E. workflow in `.kiro/steering/`. Before you write 
 **Done:** Implemented `decide_claim()` with all three rules. All tests pass: Module 4 (11/11), all tests (43/43), check.py (8/8), integration test with RC-14 approved automatically.
 
 **Decision:** Updating guide-state.md and audit.md, then staging files for commit.
+
+## Finish, 2026-12-19T07:16:34Z
+**Student said:** (commit request fulfilled)
+
+**Done:** Key check found no keys in staged files. Committed 7 files with message "Module 4: deciding a claim in code". Working tree is clean.
+
+**Decision:** Module 4 complete.
